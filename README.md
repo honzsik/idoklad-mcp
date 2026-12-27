@@ -188,6 +188,7 @@ Write tools are marked as such, so clients can ask you to confirm before running
 | --- | --- | --- |
 | `get_business_stats` | read | Income and costs by month, quarter or year, this year against last year, overdue amounts by age, VAT for the period, progress toward the VAT registration limit, and document counts. |
 | `get_top_partners` | read | Biggest customers, or biggest debtors. |
+| `prepare_vat_return` | read | Prepare the Czech monthly VAT return and control statement as XML files for the tax office portal. Files nothing; check the result first. |
 | `get_contact_stats` | read | How a customer pays: invoices, paid, unpaid and late. |
 
 **Contacts and price list**

@@ -74,6 +74,7 @@ describe("tool list", () => {
         "get_business_stats",
         "get_top_partners",
         "get_contact_stats",
+        "prepare_vat_return",
       ].sort(),
     );
   });
