@@ -4,9 +4,11 @@ import type { IdokladClient } from "./client.js";
 import { Codebooks } from "./codebooks.js";
 import type { Config } from "./config.js";
 import { registerApiTools } from "./tools/api.js";
+import { registerAttachmentTools } from "./tools/attachments.js";
 import { registerContactTools } from "./tools/contacts.js";
 import { registerDocumentTools } from "./tools/documents.js";
 import { registerInvoiceTools } from "./tools/invoices.js";
+import { registerReceivedInvoiceTools } from "./tools/received-invoices.js";
 import { registerStatsTools } from "./tools/stats.js";
 
 // Read from package.json (one level up from both src/ and dist/) so releases only bump one place.
@@ -29,6 +31,8 @@ export function createServer(client: IdokladClient, config: Pick<Config, "readOn
   const ctx = { server, client, codebooks: new Codebooks(client), readOnly: config.readOnly, downloadDir: config.downloadDir };
   registerDocumentTools(ctx);
   registerInvoiceTools(ctx);
+  registerReceivedInvoiceTools(ctx);
+  registerAttachmentTools(ctx);
   registerContactTools(ctx);
   registerStatsTools(ctx);
   registerApiTools(ctx);

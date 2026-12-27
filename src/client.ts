@@ -18,6 +18,8 @@ export type Query = Record<string, string | number | boolean | undefined>;
 interface RequestOptions {
   query?: Query;
   body?: unknown;
+  /** Multipart body, sent instead of JSON. */
+  form?: FormData;
 }
 
 interface ApiResult<T> {
@@ -57,6 +59,12 @@ export class IdokladClient {
   put<T>(path: string, body?: unknown, query?: Query) {
     return this.request<T>("PUT", path, { body, query });
   }
+  /** Uploads a file as multipart/form-data in the "file" field, like the official iDoklad SDK. */
+  putFile<T>(path: string, file: { name: string; bytes: Uint8Array<ArrayBuffer>; type: string }) {
+    const form = new FormData();
+    form.append("file", new Blob([file.bytes], { type: file.type }), file.name);
+    return this.request<T>("PUT", path, { form });
+  }
   delete<T>(path: string) {
     return this.request<T>("DELETE", path);
   }
@@ -73,7 +81,8 @@ export class IdokladClient {
           Accept: "application/json",
           ...(opts.body !== undefined ? { "Content-Type": "application/json" } : {}),
         },
-        body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+        // For a form, fetch sets the Content-Type itself, including the boundary.
+        body: opts.form ?? (opts.body !== undefined ? JSON.stringify(opts.body) : undefined),
       });
 
       // Token expired or revoked: get a new one and try once more.

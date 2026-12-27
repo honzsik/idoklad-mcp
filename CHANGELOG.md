@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `create_received_invoice`: record a supplier's invoice, optionally with its file attached. Refuses a supplier number that is already recorded.
+- `create_received_invoice` also handles foreign services under reverse charge: `priceType: only_base`, a `vatCode` such as `05-06`, and the exchange rate of the tax date.
+- `attach_file`: attach a local PDF, JPG or PNG to an existing document.
+- Fixed: `create_contact` did not know countries beyond the first 200, including the US.
+
 ## 0.4.0 (2026-11-09)
 
 - `get_business_stats`: income and costs by month, quarter or year; this year against last year; overdue amounts by age; VAT for the period; progress toward the VAT registration limit; document counts.

@@ -1,4 +1,6 @@
-import { readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { IdokladClient } from "../src/client.js";
@@ -87,6 +89,8 @@ describe("tool list", () => {
         "create_proforma_invoice",
         "create_credit_note",
         "create_invoice_from_proforma",
+        "create_received_invoice",
+        "attach_file",
         "create_contact",
         "send_document_email",
         "mark_document_paid",
@@ -298,6 +302,141 @@ describe("proforma and credit note tools", () => {
   });
 });
 
+describe("received invoices and attachments", () => {
+  const tempPdf = async () => {
+    const path = join(await mkdtemp(join(tmpdir(), "idoklad-mcp-")), "supplier.pdf");
+    await writeFile(path, "%PDF-test");
+    return path;
+  };
+  const earlier = {
+    ...invoice,
+    Id: 60,
+    DocumentNumber: "DF20260001",
+    ReceivedDocumentNumber: "A-1",
+    VatRegime: 1,
+    PaymentOptionId: 2,
+    Items: [{ Name: "Old", VatRateType: 1, VatCodeId: 23 }],
+  };
+  const receivedDraft = { CurrencyId: 1, VatRegime: 1, PaymentOptionId: 1, DocumentSerialNumber: 2, IsIncomeTax: true, Items: [] };
+  const handler = (upload: () => ReturnType<typeof ok> | { status: number; json?: unknown } = () => ok(true)) => (c: Call) => {
+    const path = c.url.pathname;
+    if (path.includes("/Attachments/")) return upload();
+    if (c.method === "POST") return ok({ ...invoice, Id: 61, DocumentNumber: "DF20260002", ReceivedDocumentNumber: "A-2" });
+    if (path.endsWith("/ReceivedInvoices/Default")) return ok(receivedDraft);
+    if (path.endsWith("/ReceivedInvoices/60")) return ok(earlier);
+    if (path.endsWith("/ReceivedInvoices")) return page([earlier]);
+    return { status: 404 };
+  };
+  const args = {
+    partnerId: 3,
+    supplierNumber: "A-2",
+    dateOfIssue: "2026-11-10",
+    dateOfReceiving: "2026-11-12",
+    dateOfMaturity: "2026-11-24",
+    items: [{ name: "Printer", unitPrice: 1000, vatRateType: "basic" }],
+  };
+
+  it("create_received_invoice reuses the supplier's VAT code and attaches the file", async () => {
+    const { call, apiCalls } = await connect(handler(), false);
+    const res = await call("create_received_invoice", { ...args, filePath: await tempPdf() });
+    expect(res.json).toMatchObject({ id: 61, supplierNumber: "A-2", attached: "supplier.pdf" });
+    const post = apiCalls().find((c) => c.method === "POST")!;
+    expect(post.url.pathname).toBe("/v3/ReceivedInvoices");
+    expect(post.body).toMatchObject({
+      PartnerId: 3,
+      ReceivedDocumentNumber: "A-2",
+      Description: "Printer",
+      DateOfIssue: "2026-11-10",
+      DateOfTaxing: "2026-11-10",
+      DateOfVatApplication: "2026-11-10",
+      DateOfReceiving: "2026-11-12",
+      DateOfMaturity: "2026-11-24",
+      PaymentOptionId: 2,
+      Items: [{ Name: "Printer", UnitPrice: 1000, Amount: 1, PriceType: 1, VatRateType: 1, VatCodeId: 23 }],
+    });
+    const put = apiCalls().find((c) => c.method === "PUT")!;
+    expect(put.url.pathname).toBe("/v3/Attachments/61/ReceivedInvoice");
+    expect(put.headers).not.toHaveProperty("Content-Type");
+    const file = put.form!.get("file") as File;
+    expect([file.name, file.type, await file.text()]).toEqual(["supplier.pdf", "application/pdf", "%PDF-test"]);
+  });
+
+  it("create_received_invoice does not reuse a VAT code of another rate", async () => {
+    const { call, apiCalls } = await connect(handler(), false);
+    await call("create_received_invoice", { ...args, items: [{ name: "Book", unitPrice: 100, vatRateType: "zero" }] });
+    const body = apiCalls().find((c) => c.method === "POST")!.body as { Items: object[] };
+    expect(body.Items[0]).not.toHaveProperty("VatCodeId");
+  });
+
+  const foreign = (c: Call) => {
+    if (c.url.pathname.endsWith("/VatCodes")) return page([{ Id: 7, Code: "05-06" }, { Id: 23, Code: "40-41" }]);
+    if (c.url.pathname.endsWith("/ExchangeRates")) return page([{ Amount: 1, ExchangeRateValue: 21.8, CurrencyId: 11, ExchangeListId: 1 }]);
+    return handler()(c);
+  };
+  const subscription = { name: "Subscription", unitPrice: 90, priceType: "only_base", vatRateType: "basic" };
+
+  it("create_received_invoice records a foreign service under reverse charge", async () => {
+    const { call, apiCalls } = await connect(foreign, false);
+    const res = await call("create_received_invoice", { ...args, currency: "USD", vatCode: "05-06", items: [subscription] });
+    expect(res.isError).toBeFalsy();
+    expect(apiCalls().find((c) => c.url.pathname.endsWith("/ExchangeRates"))!.url.searchParams.get("filter")).toMatch(/Date~lte~2026-11-10/);
+    expect(apiCalls().find((c) => c.method === "POST")!.body).toMatchObject({
+      CurrencyId: 11,
+      ExchangeRate: 21.8,
+      ExchangeRateAmount: 1,
+      DateOfReceiving: "2026-11-12",
+      Items: [{ UnitPrice: 90, PriceType: 2, VatRateType: 1, VatCodeId: 7 }],
+    });
+  });
+
+  it("create_received_invoice does not reuse a domestic VAT code for reverse charge", async () => {
+    const { call, apiCalls } = await connect(foreign, false);
+    await call("create_received_invoice", { ...args, items: [subscription] });
+    const body = apiCalls().find((c) => c.method === "POST")!.body as { Items: object[] };
+    expect(body.Items[0]).not.toHaveProperty("VatCodeId");
+  });
+
+  it("create_received_invoice refuses an unknown VAT code", async () => {
+    const { call, apiCalls } = await connect(foreign, false);
+    const res = await call("create_received_invoice", { ...args, vatCode: "99" });
+    expect(res.isError).toBe(true);
+    expect(res.text).toMatch(/Unknown VAT code "99". Known: 05-06, 40-41/);
+    expect(apiCalls().some((c) => c.method === "POST")).toBe(false);
+  });
+
+  it("create_received_invoice refuses a supplier number that is already recorded", async () => {
+    const { call, apiCalls } = await connect(handler(), false);
+    const res = await call("create_received_invoice", { ...args, supplierNumber: "A-1" });
+    expect(res.isError).toBe(true);
+    expect(res.text).toMatch(/already recorded as DF20260001/);
+    expect(apiCalls().some((c) => c.method === "POST")).toBe(false);
+  });
+
+  it("create_received_invoice checks the file before creating anything", async () => {
+    const { call, apiCalls } = await connect(handler(), false);
+    const res = await call("create_received_invoice", { ...args, filePath: "/nonexistent/supplier.pdf" });
+    expect(res.isError).toBe(true);
+    expect(apiCalls()).toEqual([]);
+  });
+
+  it("create_received_invoice still reports the new invoice when the upload fails", async () => {
+    const { call } = await connect(handler(() => ({ status: 400, json: { IsSuccess: false, Message: "Too large" } })), false);
+    const res = await call("create_received_invoice", { ...args, filePath: await tempPdf() });
+    expect(res.isError).toBeFalsy();
+    expect(res.json.id).toBe(61);
+    expect(res.json.attachmentError).toMatch(/invoice was created.*Too large/);
+  });
+
+  it("attach_file uploads to the given document and refuses other file types", async () => {
+    const { call, apiCalls } = await connect(handler(), false);
+    const res = await call("attach_file", { documentType: "issued_invoice", id: 7, filePath: await tempPdf() });
+    expect(res.json).toEqual({ documentType: "issued_invoice", id: 7, attached: "supplier.pdf" });
+    expect(apiCalls()[0].url.pathname).toBe("/v3/Attachments/7/IssuedInvoice");
+    expect((await call("attach_file", { documentType: "issued_invoice", id: 7, filePath: "/etc/passwd" })).text).toMatch(/Only PDF/);
+    expect(apiCalls()).toHaveLength(1);
+  });
+});
+
 describe("statistics tools", () => {
   it("revenue_by_period merges income and costs per period and labels months with the year", async () => {
     const row = (n: number, period: string, total: number) => ({ NumericPeriod: n, Period: period, TotalWithVat: total, TotalWithoutVat: total, TotalPaid: total, TotalUnpaid: 0 });
@@ -391,6 +530,19 @@ describe("contact tools", () => {
     const res = await call("create_contact", { companyName: "Nová s.r.o.", ico: "123", country: "sk" });
     expect(apiCalls().find((c) => c.method === "POST")!.body).toMatchObject({ CompanyName: "Nová s.r.o.", IdentificationNumber: "123", CountryId: 1 });
     expect(res.json).toMatchObject({ id: 10, name: "Nová s.r.o.", ico: "123" });
+  });
+
+  it("create_contact finds a country beyond the first page of the codebook", async () => {
+    const { call, apiCalls } = await connect((c) => {
+      if (c.url.pathname.endsWith("/Contacts/Default")) return ok({ CountryId: 2 });
+      if (c.url.pathname.endsWith("/Countries")) {
+        const second = c.url.searchParams.get("page") === "2";
+        return ok({ Items: [second ? { Id: 238, Code: "US" } : { Id: 2, Code: "CZ" }], TotalItems: 2, TotalPages: 2 });
+      }
+      return ok({ Id: 11, CompanyName: "Globex Inc." });
+    }, false);
+    await call("create_contact", { companyName: "Globex Inc.", country: "US" });
+    expect(apiCalls().find((c) => c.method === "POST")!.body).toMatchObject({ CountryId: 238 });
   });
 
   it("list_contacts searches by name with base64 encoding", async () => {

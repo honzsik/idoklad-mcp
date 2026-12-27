@@ -176,6 +176,8 @@ Write tools are marked as such, so clients can ask you to confirm before running
 | `create_proforma_invoice` | write | Same for proforma invoices (zálohové faktury). |
 | `create_invoice_from_proforma` | write | Create the final invoice from a paid proforma (vyúčtování zálohy). |
 | `create_credit_note` | write | Credit a whole invoice or selected items, with a reason. It can also settle the credit note against the invoice. |
+| `create_received_invoice` | write | Record a supplier's invoice (přijatá faktura), optionally with its PDF, JPG or PNG attached. Refuses a supplier number that is already recorded. |
+| `attach_file` | write | Attach a local PDF, JPG or PNG to an existing document. |
 | `mark_document_paid` | write | Record full payment of an invoice, proforma or received invoice. |
 | `mark_document_unpaid` | write | Remove payments, so the document is unpaid again. |
 | `send_document_email` | write | Email an invoice, proforma or credit note through iDoklad, using your iDoklad email template. |
@@ -235,6 +237,7 @@ Write tools are marked as such, so clients can ask you to confirm before running
 - [x] Create proforma invoices and credit notes, and invoices from paid proformas
 - [x] Business overview: revenue, debtors, VAT, VAT registration limit
 - [x] Payment reminders and payment confirmations
+- [x] Create received invoices, and attach files to documents
 - [ ] Partial payments
 - [ ] Supplier invoices from a PDF (iDoklad inbox)
 - [ ] Bank matching, editing and deleting documents, recurring invoices
