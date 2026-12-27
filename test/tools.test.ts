@@ -368,6 +368,42 @@ describe("received invoices and attachments", () => {
     expect(body.Items[0]).not.toHaveProperty("VatCodeId");
   });
 
+  const foreign = (c: Call) => {
+    if (c.url.pathname.endsWith("/VatCodes")) return page([{ Id: 7, Code: "05-06" }, { Id: 23, Code: "40-41" }]);
+    if (c.url.pathname.endsWith("/ExchangeRates")) return page([{ Amount: 1, ExchangeRateValue: 21.8, CurrencyId: 11, ExchangeListId: 1 }]);
+    return handler()(c);
+  };
+  const subscription = { name: "Subscription", unitPrice: 90, priceType: "only_base", vatRateType: "basic" };
+
+  it("create_received_invoice records a foreign service under reverse charge", async () => {
+    const { call, apiCalls } = await connect(foreign, false);
+    const res = await call("create_received_invoice", { ...args, currency: "USD", vatCode: "05-06", items: [subscription] });
+    expect(res.isError).toBeFalsy();
+    expect(apiCalls().find((c) => c.url.pathname.endsWith("/ExchangeRates"))!.url.searchParams.get("filter")).toMatch(/Date~lte~2026-11-10/);
+    expect(apiCalls().find((c) => c.method === "POST")!.body).toMatchObject({
+      CurrencyId: 11,
+      ExchangeRate: 21.8,
+      ExchangeRateAmount: 1,
+      DateOfReceiving: "2026-11-12",
+      Items: [{ UnitPrice: 90, PriceType: 2, VatRateType: 1, VatCodeId: 7 }],
+    });
+  });
+
+  it("create_received_invoice does not reuse a domestic VAT code for reverse charge", async () => {
+    const { call, apiCalls } = await connect(foreign, false);
+    await call("create_received_invoice", { ...args, items: [subscription] });
+    const body = apiCalls().find((c) => c.method === "POST")!.body as { Items: object[] };
+    expect(body.Items[0]).not.toHaveProperty("VatCodeId");
+  });
+
+  it("create_received_invoice refuses an unknown VAT code", async () => {
+    const { call, apiCalls } = await connect(foreign, false);
+    const res = await call("create_received_invoice", { ...args, vatCode: "99" });
+    expect(res.isError).toBe(true);
+    expect(res.text).toMatch(/Unknown VAT code "99". Known: 05-06, 40-41/);
+    expect(apiCalls().some((c) => c.method === "POST")).toBe(false);
+  });
+
   it("create_received_invoice refuses a supplier number that is already recorded", async () => {
     const { call, apiCalls } = await connect(handler(), false);
     const res = await call("create_received_invoice", { ...args, supplierNumber: "A-1" });
@@ -494,6 +530,19 @@ describe("contact tools", () => {
     const res = await call("create_contact", { companyName: "Nová s.r.o.", ico: "123", country: "sk" });
     expect(apiCalls().find((c) => c.method === "POST")!.body).toMatchObject({ CompanyName: "Nová s.r.o.", IdentificationNumber: "123", CountryId: 1 });
     expect(res.json).toMatchObject({ id: 10, name: "Nová s.r.o.", ico: "123" });
+  });
+
+  it("create_contact finds a country beyond the first page of the codebook", async () => {
+    const { call, apiCalls } = await connect((c) => {
+      if (c.url.pathname.endsWith("/Contacts/Default")) return ok({ CountryId: 2 });
+      if (c.url.pathname.endsWith("/Countries")) {
+        const second = c.url.searchParams.get("page") === "2";
+        return ok({ Items: [second ? { Id: 238, Code: "US" } : { Id: 2, Code: "CZ" }], TotalItems: 2, TotalPages: 2 });
+      }
+      return ok({ Id: 11, CompanyName: "Globex Inc." });
+    }, false);
+    await call("create_contact", { companyName: "Globex Inc.", country: "US" });
+    expect(apiCalls().find((c) => c.method === "POST")!.body).toMatchObject({ CountryId: 238 });
   });
 
   it("list_contacts searches by name with base64 encoding", async () => {

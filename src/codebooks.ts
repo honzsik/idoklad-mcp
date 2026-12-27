@@ -11,6 +11,12 @@ interface Country {
   Code: string;
 }
 
+interface VatCode {
+  Id: number;
+  Code: string;
+  Name: string;
+}
+
 interface ExchangeRate {
   Amount: number;
   CurrencyId: number;
@@ -45,11 +51,19 @@ export class Codebooks {
 
   /** Country ID for an ISO code such as "CZ". Throws if the code is unknown. */
   async countryId(code: string): Promise<number> {
-    this.countries ??= this.cached(this.client.get<Page<Country>>("Countries", { pagesize: 200 }).then((p) => p.Items), () => {
+    this.countries ??= this.cached(this.loadAll<Country>("Countries"), () => {
       this.countries = undefined;
     });
     const found = (await this.countries).find((c) => c.Code.toUpperCase() === code.trim().toUpperCase());
     if (!found) throw new Error(`Unknown country code "${code}". Use a two-letter ISO code such as CZ, SK, DE, US.`);
+    return found.Id;
+  }
+
+  /** VAT code (členění DPH) ID for a code such as "05-06". Throws if the code is unknown. */
+  async vatCodeId(code: string): Promise<number> {
+    const list = await this.loadAll<VatCode>("VatCodes");
+    const found = list.find((c) => c.Code.toLowerCase() === code.trim().toLowerCase());
+    if (!found) throw new Error(`Unknown VAT code "${code}". Known: ${list.map((c) => c.Code).join(", ")}`);
     return found.Id;
   }
 
@@ -82,6 +96,16 @@ export class Codebooks {
       this.currencies = undefined;
     });
     return this.currencies;
+  }
+
+  /** Every page of a codebook; some, such as Countries, have more than the 200 items that fit on one. */
+  private async loadAll<T>(path: string): Promise<T[]> {
+    const all: T[] = [];
+    for (let page = 1; ; page++) {
+      const res = await this.client.get<Page<T>>(path, { page, pagesize: 200 });
+      all.push(...res.Items);
+      if (page >= res.TotalPages) return all;
+    }
   }
 
   // Forget a failed load so the next call tries again.

@@ -8,8 +8,13 @@ import { date, exchangeFields, findPartnerId, itemSchema, PRICE_TYPE, setOptiona
 import { run } from "./util.js";
 
 const receivedItemSchema = itemSchema.extend({
-  priceType: z.enum(["without_vat", "with_vat", "only_base"]).default("without_vat").describe("Whether unitPrice excludes or includes VAT."),
-  vatRateType: z.enum(["basic", "reduced1", "reduced2", "zero"]).describe("VAT rate on the supplier's invoice (basic = 21 % in CZ)."),
+  priceType: z
+    .enum(["without_vat", "with_vat", "only_base"])
+    .default("without_vat")
+    .describe("Whether unitPrice excludes or includes VAT. only_base = reverse charge: the supplier charged no VAT and you declare it yourself."),
+  vatRateType: z
+    .enum(["basic", "reduced1", "reduced2", "zero"])
+    .describe("VAT rate on the supplier's invoice (basic = 21 % in CZ). For reverse charge, the rate you declare, not zero."),
 });
 
 export function registerReceivedInvoiceTools(ctx: ToolContext) {
@@ -24,7 +29,9 @@ export function registerReceivedInvoiceTools(ctx: ToolContext) {
         "Record a received invoice (přijatá faktura) from a supplier, optionally with the supplier's file attached. " +
         "Copy the values from the supplier's document; ask the user for anything that is missing. " +
         "Identify the supplier by partnerId, or by partnerName which must match exactly one contact. " +
-        "VAT code and payment method are taken from the supplier's latest invoice when the VAT rate matches. " +
+        "VAT code and payment method are taken from the supplier's latest invoice when the VAT treatment matches. " +
+        "For a foreign service without VAT (reverse charge) use priceType only_base with the domestic vatRateType, and vatCode 05-06 " +
+        "for a supplier with an EU VAT ID or 12-13 for others. " +
         "Refuses an invoice number already recorded for this supplier. The invoice is created as unpaid; use mark_document_paid " +
         "to record the payment. Confirm the details with the user before creating.",
       inputSchema: z.object({
@@ -34,9 +41,12 @@ export function registerReceivedInvoiceTools(ctx: ToolContext) {
         items: z.array(receivedItemSchema).min(1),
         dateOfIssue: date,
         dateOfTaxing: date.optional().describe("Date of taxable supply (DUZP). Default: dateOfIssue."),
-        dateOfReceiving: date.optional().describe("Date the invoice was received. Default: dateOfIssue."),
+        dateOfReceiving: date
+          .optional()
+          .describe("Date the invoice was received; iDoklad puts it in the VAT return of this month. Default: dateOfIssue."),
         dateOfMaturity: date.describe("Due date."),
-        currency: z.string().length(3).optional().describe("Currency code. Default: the company's currency."),
+        currency: z.string().length(3).optional().describe("Currency code. Default: the company's currency. The exchange rate of dateOfTaxing is filled in."),
+        vatCode: z.string().optional().describe("VAT code (členění DPH) for all items, e.g. '40-41' or '05-06'; see get_codebook vat_codes."),
         variableSymbol: z.string().max(10).optional(),
         orderNumber: z.string().max(25).optional(),
         description: z.string().optional().describe("Default: name of the first item."),
@@ -61,6 +71,7 @@ export function registerReceivedInvoiceTools(ctx: ToolContext) {
         const defaults = await client.get<Draft>("ReceivedInvoices/Default");
         const latest = earlier.length ? await client.get<Draft>(`ReceivedInvoices/${earlier[0].Id}`) : undefined;
         const dateOfTaxing = args.dateOfTaxing ?? args.dateOfIssue;
+        const givenVatCodeId = args.vatCode ? await codebooks.vatCodeId(args.vatCode) : undefined;
 
         const body: Draft = {
           ...defaults,
@@ -83,7 +94,9 @@ export function registerReceivedInvoiceTools(ctx: ToolContext) {
               PriceType: PRICE_TYPE[item.priceType],
               VatRateType: vatRateType,
             };
-            const vatCodeId = latest && latest.VatRegime === defaults.VatRegime ? vatCode(latest, vatRateType) : undefined;
+            const vatCodeId =
+              givenVatCodeId ??
+              (latest && latest.VatRegime === defaults.VatRegime ? vatCode(latest, vatRateType, PRICE_TYPE[item.priceType]) : undefined);
             if (vatCodeId) line.VatCodeId = vatCodeId;
             return line;
           }),
@@ -125,6 +138,10 @@ async function supplierInvoices(client: IdokladClient, partnerId: number): Promi
   }
 }
 
-function vatCode(invoice: Draft, vatRateType: number): unknown {
-  return (invoice.Items as Draft[] | undefined)?.find((i) => i.VatRateType === vatRateType && i.VatCodeId)?.VatCodeId;
+/** VAT code of an earlier item with the same rate. Reverse charge has its own codes, so it only matches reverse charge. */
+function vatCode(invoice: Draft, vatRateType: number, priceType: number): unknown {
+  const reverseCharge = (type: unknown) => type === PRICE_TYPE.only_base;
+  return (invoice.Items as Draft[] | undefined)?.find(
+    (i) => i.VatRateType === vatRateType && reverseCharge(i.PriceType) === reverseCharge(priceType) && i.VatCodeId,
+  )?.VatCodeId;
 }
