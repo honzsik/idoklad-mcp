@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `create_received_invoice`: record a supplier's invoice, optionally with its file attached. Refuses a supplier number that is already recorded.
+- `attach_file`: attach a local PDF, JPG or PNG to an existing document.
+
 ## 0.4.0 (2026-11-09)
 
 - `get_business_stats`: income and costs by month, quarter or year; this year against last year; overdue amounts by age; VAT for the period; progress toward the VAT registration limit; document counts.

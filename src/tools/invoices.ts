@@ -12,13 +12,13 @@ interface Contact {
   IdentificationNumber?: string;
 }
 
-type Draft = Record<string, unknown>;
+export type Draft = Record<string, unknown>;
 
-const VAT_RATE_TYPE = { reduced1: 0, basic: 1, zero: 2, reduced2: 3 } as const;
-const PRICE_TYPE = { with_vat: 0, without_vat: 1, only_base: 2 } as const;
-const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD");
+export const VAT_RATE_TYPE = { reduced1: 0, basic: 1, zero: 2, reduced2: 3 } as const;
+export const PRICE_TYPE = { with_vat: 0, without_vat: 1, only_base: 2 } as const;
+export const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD");
 
-const itemSchema = z.object({
+export const itemSchema = z.object({
   name: z.string().min(1).max(200),
   unitPrice: z.number(),
   amount: z.number().default(1).describe("Quantity."),
@@ -205,12 +205,12 @@ function buildItem(item: ItemInput, template: Draft, opts: { netPricesByDefault:
   return line;
 }
 
-async function exchangeFields(codebooks: Codebooks, currencyId: number, homeCurrencyId: number, date: string) {
+export async function exchangeFields(codebooks: Codebooks, currencyId: number, homeCurrencyId: number, date: string) {
   const { rate, amount } = await codebooks.exchangeRate(currencyId, homeCurrencyId, date);
   return { CurrencyId: currencyId, ExchangeRate: rate, ExchangeRateAmount: amount };
 }
 
-function setOptional(target: Draft, values: Draft) {
+export function setOptional(target: Draft, values: Draft) {
   for (const [key, value] of Object.entries(values)) if (value !== undefined) target[key] = value;
 }
 

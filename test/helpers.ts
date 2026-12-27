@@ -15,6 +15,7 @@ export interface Call {
   method: string;
   url: URL;
   body?: unknown;
+  form?: FormData;
   headers: Record<string, string>;
 }
 
@@ -32,7 +33,8 @@ export function fakeFetch(handler: Handler) {
       return Response.json({ access_token: `token-${tokenRequests}`, expires_in: 6000 });
     }
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
-    const call = { method: init?.method ?? "GET", url, body, headers };
+    const form = init?.body instanceof FormData ? init.body : undefined;
+    const call = { method: init?.method ?? "GET", url, body, form, headers };
     calls.push(call);
     const res = handler(call);
     return new Response(res.json === undefined ? "" : JSON.stringify(res.json), {
