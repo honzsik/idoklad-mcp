@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `prepare_vat_return`: prepare the Czech monthly VAT return (DPHDP3) and control statement (DPHKH1) as XML files, including reverse charge on foreign services. iDoklad's API does not offer them, so they are computed from the documents.
+
 ## 0.4.0 (2026-11-09)
 
 - `get_business_stats`: income and costs by month, quarter or year; this year against last year; overdue amounts by age; VAT for the period; progress toward the VAT registration limit; document counts.

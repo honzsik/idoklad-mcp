@@ -8,6 +8,7 @@ import { registerContactTools } from "./tools/contacts.js";
 import { registerDocumentTools } from "./tools/documents.js";
 import { registerInvoiceTools } from "./tools/invoices.js";
 import { registerStatsTools } from "./tools/stats.js";
+import { registerVatReturnTools } from "./tools/vat-return.js";
 
 // Read from package.json (one level up from both src/ and dist/) so releases only bump one place.
 export const VERSION: string = createRequire(import.meta.url)("../package.json").version;
@@ -31,6 +32,7 @@ export function createServer(client: IdokladClient, config: Pick<Config, "readOn
   registerInvoiceTools(ctx);
   registerContactTools(ctx);
   registerStatsTools(ctx);
+  registerVatReturnTools(ctx);
   registerApiTools(ctx);
   return server;
 }
